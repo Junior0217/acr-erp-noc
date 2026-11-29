@@ -102,18 +102,21 @@ export default defineConfig({
         // OBJETIVO: primer load = sólo lo indispensable para renderizar Login
         // y el shell. El resto se hidrata bajo demanda y queda cacheado en
         // visitas subsecuentes.
+        // AuthContext-*.js y EmpresaContext-*.js NO se listan: el bundler los
+        // mete dentro de assets/index-*.js (no son chunks propios). Tenerlos
+        // aquí solo producía dos warnings de "glob no matchea nada" en cada
+        // build. Igual quedan precacheados dentro del entry.
+        // favicon.svg y manifest.webmanifest tampoco: ya los inyectan
+        // includeAssets y el propio plugin, y duplicarlos los metía dos veces
+        // en el manifest de precache.
         globPatterns: [
           'index.html',
-          'manifest.webmanifest',
           'assets/index-*.css',
           'assets/index-*.js',
           'assets/vendor-react-*.js',
           'assets/vendor-react-router-*.js',
-          'assets/AuthContext-*.js',
           'assets/api-*.js',
-          'assets/EmpresaContext-*.js',
           'assets/rolldown-runtime-*.js',
-          'favicon.svg',
         ],
         skipWaiting: true,
         clientsClaim: true,

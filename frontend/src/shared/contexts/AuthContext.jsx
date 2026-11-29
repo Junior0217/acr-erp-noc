@@ -19,17 +19,36 @@ const LS_KEYS_TO_PURGE = [
 // paralelos no deben multiplicar toasts ni redirects).
 let _logoutInFlight = false
 
+// Techo duro de la hidratación inicial. Render (plan free) duerme el backend a
+// los ~15 min sin tráfico y el primer request paga 50-60s de cold start, así
+// que 120s deja margen de sobra. Pasado eso se asume caída real y se cae al
+// login en vez de girar para siempre: antes, con el backend muerto, el usuario
+// se quedaba mirando un spinner indefinido sin ninguna salida.
+const BOOT_TIMEOUT_MS = 120_000
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(undefined)
+  // Segundos que lleva la hidratación inicial. El loader de arranque lo usa
+  // para dejar de ser un spinner mudo y explicar que el servidor está
+  // despertando — es la causa real del 99% de los "la página no carga".
+  const [bootSegundos, setBootSegundos] = useState(0)
   // Ref espejo para que el handler de 'auth:logout' (closure) lea el valor más
   // reciente de `user` sin depender de re-suscripción del listener.
   const userRef = useRef(undefined)
   userRef.current = user
 
   useEffect(() => {
-    fetch(`${BASE}/api/auth/me`, { credentials: 'include' })
+    const t0 = Date.now()
+    const ctrl = new AbortController()
+    const abortTimer = setTimeout(() => ctrl.abort(), BOOT_TIMEOUT_MS)
+    const tick = setInterval(() => setBootSegundos(Math.floor((Date.now() - t0) / 1000)), 1000)
+    // Idempotente: se llama al resolver, al fallar y al desmontar.
+    const finBoot = () => { clearTimeout(abortTimer); clearInterval(tick) }
+
+    fetch(`${BASE}/api/auth/me`, { credentials: 'include', signal: ctrl.signal })
       .then(r => r.ok ? r.json() : null)
       .then(async u => {
+        finBoot()
         setUser(u)
         if (u) {
           try {
@@ -41,7 +60,7 @@ export function AuthProvider({ children }) {
           } catch {}
         }
       })
-      .catch(() => setUser(null))
+      .catch(() => { finBoot(); setUser(null) })
 
     function purgeClientState() {
       setUser(null)
@@ -92,7 +111,7 @@ export function AuthProvider({ children }) {
       setTimeout(() => { _logoutInFlight = false }, hidratando ? 500 : 2500)
     }
     window.addEventListener('auth:logout', handler)
-    return () => window.removeEventListener('auth:logout', handler)
+    return () => { finBoot(); window.removeEventListener('auth:logout', handler) }
   }, [])
 
   async function login(email, password, rememberMe = false) {
@@ -173,7 +192,7 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, verifyTOTP, tienePermiso, refreshUser }}>
+    <AuthContext.Provider value={{ user, login, logout, verifyTOTP, tienePermiso, refreshUser, bootSegundos }}>
       {children}
     </AuthContext.Provider>
   )

@@ -57,10 +57,37 @@ function FullPageLoader() {
   )
 }
 
+// Loader del arranque (AuthContext hidratando). A diferencia de FullPageLoader
+// no es mudo: pasados 5s asume que el backend de Render estaba dormido y lo
+// dice. Sin esto, el cold start de 50-60s se ve exactamente igual que una
+// caída total y el usuario cierra la pestaña creyendo que el ERP murió.
+function BootLoader() {
+  const { bootSegundos } = useAuth()
+  const lento = bootSegundos >= 5
+
+  return (
+    <div className="min-h-screen bg-slate-950 flex items-center justify-center px-6">
+      <div className="flex flex-col items-center gap-3 text-center max-w-xs">
+        <div className="w-7 h-7 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+        {lento && (
+          <>
+            <p className="text-sm font-semibold text-slate-200">Despertando el servidor…</p>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              El backend estaba en reposo y puede tardar hasta un minuto en
+              arrancar. No cierres la página.
+            </p>
+            <p className="text-[11px] font-mono tracking-wider text-slate-600">{bootSegundos}s</p>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function AppRoutes() {
   const { user } = useAuth()
 
-  if (user === undefined) return <FullPageLoader />
+  if (user === undefined) return <BootLoader />
 
   if (user === null) {
     return (

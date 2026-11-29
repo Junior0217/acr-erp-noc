@@ -57,7 +57,11 @@ async function pingBackend() {
     const r = await fetch(`${BACKEND_URL}/api/health`, { signal: ctrl.signal });
     clearTimeout(to);
     const body = await r.json().catch(() => ({}));
-    console.log(`[KEEPALIVE] Backend HTTP ${r.status} · dbConnected=${body.dbConnected} · version=${body.version ?? '?'}`);
+    // /api/health ya no publica `version` en el body (se movio a
+    // /api/health/detalle, con JWT). El header X-App-Version sigue siendo
+    // publico, asi que el log del keepalive no pierde nada.
+    const version = r.headers.get('x-app-version') ?? body.version ?? '?';
+    console.log(`[KEEPALIVE] Backend HTTP ${r.status} · dbConnected=${body.dbConnected} · version=${version}`);
     return r.ok && body.dbConnected !== false;
   } catch (err) {
     console.error(`[KEEPALIVE] Backend no responde: ${err.message}`);

@@ -511,18 +511,30 @@ app.use('/api/', (req, res, next) => {
   next()
 })
 
+// PUBLICO (sin auth): liveness probe puro. Solo lo minimo que Render necesita
+// para saber si el proceso vive y lo que el keepalive necesita para saber si la
+// BD desperto. version / bootAt / uptime se movieron a /api/health/detalle
+// (requiere JWT): publicar cuando arranco el proceso y cuanto lleva arriba
+// delata la ventana de cold-start del plan free y el instante de cada deploy.
+//
+// NOTA Cyber Neo: el header X-App-Version SIGUE siendo publico en todas las
+// /api/* a proposito — utils/api.js lo compara contra el bundle cacheado para
+// disparar el reload por version drift, tambien desde /login sin sesion.
+// Ocultarlo romperia esa funcion; el hash de commit solo no es explotable.
 app.get('/api/health', async (req, res) => {
   let dbConnected = false
   try { await prisma.$queryRaw`SELECT 1`; dbConnected = true } catch (_) {}
   res.json({
     status: 'ok',
-    version: APP_VERSION,
-    bootAt: APP_BOOT_AT,
     timestamp: Date.now(),
     dbConnected,
-    uptime: Math.floor(process.uptime()),
   })
 })
+
+// /api/health/detalle NO se registra aqui: va DESPUES del limiter global
+// (busca "health/detalle" mas abajo) para que quede rate-limitado. Las rutas
+// declaradas sobre este punto se saltan el limiter por completo, y un endpoint
+// que pega la BD en cada llamada no debe quedar sin tope.
 
 // /api/health/migrations — read-only check de Prisma migrations aplicadas.
 // Endpoint PUBLICO sin auth porque los nombres de migration son git-public
@@ -567,6 +579,40 @@ const limiter = rateLimit({
   message: { error: 'Demasiadas peticiones, intente de nuevo más tarde.' }
 });
 app.use('/api/', limiter);
+
+// /api/health/detalle — diagnostico CON sesion, rate-limitado (va despues del
+// limiter global a proposito). Alimenta la tarjeta de salud del panel "Estado
+// de API": sirve para distinguir de un vistazo un arranque en frio de Render
+// (uptime bajo, bootAt reciente) de una caida real. Render free duerme el
+// servicio tras ~15 min sin trafico y el primer request paga 50-60s.
+//
+// Lo que el /api/health publico ya NO dice (version, bootAt, uptime) vive aqui:
+// publicar el instante de cada deploy y cuanto lleva el proceso arriba le
+// dibuja a cualquiera la ventana de cold-start y el ritmo de despliegues.
+app.get('/api/health/detalle', verificarJWT, async (req, res) => {
+  let dbConnected = false
+  let dbLatenciaMs = null
+  const t0 = Date.now()
+  try {
+    await prisma.$queryRaw`SELECT 1`
+    dbConnected = true
+    dbLatenciaMs = Date.now() - t0
+  } catch (_) {}
+  const uptime = Math.floor(process.uptime())
+  res.json({
+    status: 'ok',
+    version: APP_VERSION,
+    bootAt: APP_BOOT_AT,
+    timestamp: Date.now(),
+    uptime,
+    // < 5 min arriba => el proceso acaba de levantarse. El panel lo usa para
+    // avisar "esto fue un arranque en frio", no "esto se cayo".
+    arranqueReciente: uptime < 300,
+    dbConnected,
+    dbLatenciaMs,
+    nodeEnv: process.env.NODE_ENV ?? 'development',
+  })
+})
 
 // L1.2/L1.3 — Limiters delegados a `backend/shared/limiters.js`. Compartimos
 // `makeRateLimitStore` (RedisStore con prefix por limiter → bloqueo global

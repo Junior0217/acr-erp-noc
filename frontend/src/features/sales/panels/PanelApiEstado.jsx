@@ -1,6 +1,37 @@
 import { useEffect, useState, useMemo } from "react"
-import { Loader2, Search, RefreshCw, Shield, ShieldCheck, ShieldAlert, Globe, ChevronDown, ChevronRight, Activity } from "lucide-react"
+import { Loader2, Search, RefreshCw, Shield, ShieldCheck, ShieldAlert, Globe, ChevronDown, ChevronRight, Activity, Server, Database, Clock, GitCommit, Moon } from "lucide-react"
 import { apiFetch } from "@shared/utils/api"
+
+/** Segundos -> "2d 4h" / "4h 12m" / "12m 30s" / "45s". */
+function formatUptime(s) {
+  if (!Number.isFinite(s) || s < 0) return '—'
+  const d = Math.floor(s / 86400)
+  const h = Math.floor((s % 86400) / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  if (d) return `${d}d ${h}h`
+  if (h) return `${h}h ${m}m`
+  if (m) return `${m}m ${s % 60}s`
+  return `${s}s`
+}
+
+function formatBootAt(ms) {
+  if (!Number.isFinite(ms)) return '—'
+  return new Date(ms).toLocaleString('es-DO', {
+    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+  })
+}
+
+function Metrica({ Icon, label, valor, tono = 'text-slate-200' }) {
+  return (
+    <div className="flex items-start gap-2">
+      <Icon size={13} className="text-slate-500 mt-0.5 shrink-0" />
+      <div className="min-w-0">
+        <p className="text-[10px] uppercase tracking-wider text-slate-500">{label}</p>
+        <p className={`text-xs font-mono truncate ${tono}`}>{valor}</p>
+      </div>
+    </div>
+  )
+}
 
 const METHOD_COLOR = {
   GET:    'bg-emerald-500/15 text-emerald-400 border-emerald-500/30',
@@ -24,9 +55,21 @@ export default function PanelApiEstado() {
   const [methodFilter, setMethodFilter] = useState('')
   const [authFilter, setAuthFilter]     = useState('')
   const [openGroups, setOpenGroups]     = useState({})
+  const [salud, setSalud]               = useState(null)
+
+  // /api/health/detalle requiere JWT (el /api/health público quedó reducido a
+  // status + dbConnected). Sirve para leer uptime y bootAt: un uptime corto
+  // significa cold start de Render, no caída.
+  async function cargarSalud() {
+    try {
+      const r = await apiFetch('/api/health/detalle')
+      setSalud(r.ok ? await r.json() : { _error: `HTTP ${r.status}` })
+    } catch { setSalud({ _error: 'Sin respuesta' }) }
+  }
 
   async function cargar() {
     setLoading(true)
+    cargarSalud()
     try {
       const r = await apiFetch('/api/_meta/endpoints')
       if (r.ok) setData(await r.json())
@@ -74,6 +117,31 @@ export default function PanelApiEstado() {
           <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />Refrescar
         </button>
       </div>
+
+      {salud && !salud._error && (
+        <div className="bg-slate-800/40 border border-slate-700/50 rounded-xl p-4 space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+            <Metrica Icon={Server} label="Versión" valor={salud.version ?? '—'} />
+            <Metrica Icon={Clock} label="Uptime" valor={formatUptime(salud.uptime)}
+              tono={salud.arranqueReciente ? 'text-amber-400' : 'text-slate-200'} />
+            <Metrica Icon={GitCommit} label="Arrancó" valor={formatBootAt(salud.bootAt)} />
+            <Metrica Icon={Database} label="Base de datos"
+              valor={salud.dbConnected ? `OK · ${salud.dbLatenciaMs ?? '?'}ms` : 'SIN CONEXIÓN'}
+              tono={salud.dbConnected ? 'text-emerald-400' : 'text-red-400'} />
+            <Metrica Icon={Shield} label="Entorno" valor={salud.nodeEnv ?? '—'} />
+          </div>
+          {salud.arranqueReciente && (
+            <p className="flex items-start gap-2 text-[11px] text-amber-400/90 border-t border-slate-700/40 pt-3">
+              <Moon size={13} className="mt-0.5 shrink-0" />
+              <span>
+                El backend lleva menos de 5 minutos encendido: fue un arranque en frío,
+                no una caída. Render duerme el servicio tras ~15 min sin tráfico y el
+                primer acceso tarda cerca de un minuto.
+              </span>
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="bg-slate-800/40 border border-slate-700/50 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-4 gap-3">
         <div className="sm:col-span-2 relative">
