@@ -28,6 +28,29 @@
 const crypto = require('crypto');
 const { assertCondicionesPagoCompatibles, desglosarItbis } = require('../_lib');
 
+/**
+ * Opciones de las transacciones interactivas que emiten documentos.
+ *
+ * POR QUÉ: los defaults de Prisma son timeout 5s / maxWait 2s, y estas
+ * transacciones NO son cortas — dentro corren la reserva de NCF, el insert de
+ * la factura con sus líneas, y DESPUÉS un UPDATE atómico de stock MÁS un
+ * movimiento de kardex con hash-chain POR CADA artículo (el hash-chain lee el
+ * movimiento anterior del mismo producto, así que son 2 roundtrips por línea).
+ *
+ * Contra Supabase, con ~0.9s de latencia por roundtrip, una factura de 14
+ * líneas rebasa los 5s y Prisma aborta con "Transaction not found. Transaction
+ * ID is invalid..." — un error opaco que no menciona el timeout y que tumba la
+ * emisión completa. Se detectó facturando COT-000220 + COT-000221 juntas.
+ *
+ * 30s cubre con holgura una factura grande en el peor caso de latencia; el
+ * riesgo de mantener locks más tiempo se prefiere a perder la venta. maxWait
+ * 10s evita que un pico de concurrencia rechace la transacción antes de nacer.
+ */
+const TX_OPTS = {
+  timeout: Number(process.env.POS_TX_TIMEOUT_MS ?? 30_000),
+  maxWait: Number(process.env.POS_TX_MAX_WAIT_MS ?? 10_000),
+};
+
 class PosError extends Error {
   constructor(status, code, message, extra) {
     super(message);
@@ -368,7 +391,7 @@ function createPosService(deps) {
         fechaVence:  dto.diasVence > 0 ? new Date(Date.now() + dto.diasVence * 86_400_000) : null,
         lineas:      { createMany: { data: lineasEnriquecidas.map(({ _isProducto, ...rest }) => rest) } },
       });
-    });
+    }, TX_OPTS);
 
     await persistirVerifyHash(factura);
     auditReq(dto.esCotizacion ? 'cotizacion:crear' : 'factura:pos_catalogo', _fakeReqForAudit(reqMeta, user), {
@@ -732,7 +755,7 @@ function createPosService(deps) {
         }
       }
       return f;
-    });
+    }, TX_OPTS);
 
     await persistirVerifyHash(factura);
     auditReq(dto.esCotizacion ? 'cotizacion:crear' : 'factura:manual', _fakeReqForAudit(reqMeta, user), {
